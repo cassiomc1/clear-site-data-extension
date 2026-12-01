@@ -1,61 +1,24 @@
 'use strict';
 
 const OPTION_IDS = ['cookies', 'cache', 'cacheStorage', 'localStorage', 'serviceWorkers', 'indexedDB'];
-
-const STRINGS = {
-  title: 'Clear Site Data',
-  loading: 'Loading...',
-  optionsLegend: 'Data that will be removed',
-  labels: {
-    cookies: 'Cookies',
-    cache: 'Browser cache',
-    cacheStorage: 'Cache Storage',
-    localStorage: 'Local Storage',
-    serviceWorkers: 'Service Workers',
-    indexedDB: 'IndexedDB',
-  },
-  cookieNote: 'Shared cookies may also be removed from related subdomains.',
-  clearButton: "Clear this site's data",
-  selectAll: 'Select all',
-  selectNone: 'Clear selection',
-  identifyError: 'Could not identify the site.',
-  invalidUrl: 'Invalid URL.',
-  notWebPage: 'This tab is not a web page (e.g. chrome:// pages).',
-  selectOne: 'Select at least one data type.',
-  removing: (label, step, total) => `Removing ${label}... (${step}/${total})`,
-  removeError: (failedLabels) => `Could not remove: ${failedLabels.join(', ')}. Please try again.`,
-  success: (origin) => `Data removed from ${origin}.`,
-  reloadError: 'Data removed, but the tab could not be reloaded.',
+const LABELS = {
+  cookies: 'cookies',
+  cache: 'browser cache',
+  cacheStorage: 'Cache Storage',
+  localStorage: 'Local Storage',
+  serviceWorkers: 'Service Workers',
+  indexedDB: 'IndexedDB',
 };
-
 const STORAGE_KEY = 'selectedOptions';
-
-// Cached DOM references, resolved on init.
 const els = {};
+let targetTab;
+let targetOrigin;
+let ready = false;
+let busy = false;
+let loading = true;
+let optionsWrite = Promise.resolve();
 
-function t() {
-  return STRINGS;
-}
-
-function applyLanguage() {
-  document.documentElement.lang = 'en';
-  document.title = t().title;
-  els.title.textContent = t().title;
-  els.siteInfo.textContent = t().loading;
-  els.optionsLegend.textContent = t().optionsLegend;
-  els.labelCookies.textContent = t().labels.cookies;
-  els.labelCache.textContent = t().labels.cache;
-  els.labelCacheStorage.textContent = t().labels.cacheStorage;
-  els.labelLocalStorage.textContent = t().labels.localStorage;
-  els.labelServiceWorkers.textContent = t().labels.serviceWorkers;
-  els.labelIndexedDB.textContent = t().labels.indexedDB;
-  els.cookieNote.textContent = t().cookieNote;
-  els.clearBtn.textContent = t().clearButton;
-  els.selectAllBtn.textContent = t().selectAll;
-  els.selectNoneBtn.textContent = t().selectNone;
-}
-
-function setStatus(message, kind) {
+function setStatus(message, kind = '') {
   els.status.textContent = message;
   els.status.className = kind ? `status ${kind}` : 'status';
 }
@@ -64,192 +27,197 @@ function getSelectedIds() {
   return OPTION_IDS.filter((id) => els[id].checked);
 }
 
-async function getActiveTab() {
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tabs.length) {
-    throw new Error('NO_ACTIVE_TAB');
+function updateControls() {
+  const count = getSelectedIds().length;
+  els.popup.setAttribute('data-busy', String(busy || loading));
+  els.options.setAttribute('aria-busy', String(busy || loading));
+  els.options.disabled = busy || !ready;
+  els.clearBtn.disabled = busy || !ready || count === 0;
+  els.selectAllBtn.disabled = busy || !ready || count === OPTION_IDS.length;
+  els.selectNoneBtn.disabled = busy || !ready || count === 0;
+  els.selectionCount.textContent = `${count} of ${OPTION_IDS.length}`;
+  els.clearLabel.textContent = busy ? 'Clearing site data…' : count ? 'Clear selected data' : 'Select data to clear';
+  els.cookieNote.hidden = !els.cookies.checked;
+  els.storageNote.hidden = els.cookies.checked;
+  for (const id of OPTION_IDS) {
+    els[id].closest('label').classList.toggle('selected', els[id].checked);
   }
-  return tabs[0];
 }
 
 function getOriginFromTab(tab) {
+  if (tab && (tab.pendingUrl || tab.status === 'loading')) {
+    throw new Error('This tab is still loading. Wait for it to finish and reopen the extension.');
+  }
   if (!tab || !tab.url) {
-    const err = new Error('Missing tab URL');
-    err.code = 'NOT_WEB_PAGE';
-    throw err;
+    throw new Error('Open a regular web page to clear its data.');
   }
   let url;
   try {
     url = new URL(tab.url);
-  } catch (err) {
-    const wrapped = new Error('Invalid tab URL');
-    wrapped.code = 'INVALID_URL';
-    wrapped.cause = err;
-    throw wrapped;
+  } catch {
+    throw new Error('This tab has an invalid URL. Open a regular web page.');
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    const err = new Error(`Unsupported protocol: ${url.protocol}`);
-    err.code = 'NOT_WEB_PAGE';
-    throw err;
+    throw new Error('Browser pages and local files cannot be cleared. Open a website.');
   }
   return url.origin;
 }
 
-function originErrorMessage(err) {
-  if (err && err.code === 'NOT_WEB_PAGE') return t().notWebPage;
-  if (err && err.code === 'INVALID_URL') return t().invalidUrl;
-  return t().identifyError;
+function saveOptions() {
+  const state = Object.fromEntries(OPTION_IDS.map((id) => [id, els[id].checked]));
+  optionsWrite = optionsWrite
+    .then(() => chrome.storage.local.set({ [STORAGE_KEY]: state }))
+    .then(() => {
+      els.preferenceStatus.textContent = '';
+    }, (err) => {
+      console.error('Failed to save options:', err);
+      els.preferenceStatus.textContent = 'Could not save your selection. It may reset next time.';
+    });
+  return optionsWrite;
 }
 
-async function clear(dataTypes, origin, tabId) {
-  const labels = t().labels;
-  const failed = [];
+async function restoreOptions() {
+  try {
+    const saved = await chrome.storage.local.get(STORAGE_KEY);
+    const options = saved[STORAGE_KEY];
+    if (!options || typeof options !== 'object' || Array.isArray(options)) return;
+    for (const id of OPTION_IDS) {
+      if (typeof options[id] === 'boolean') els[id].checked = options[id];
+    }
+  } catch (err) {
+    console.error('Failed to restore options:', err);
+    els.preferenceStatus.textContent = 'Could not load your selection. Default options are shown.';
+  }
+}
 
-  els.clearBtn.disabled = true;
+async function clearSelectedData() {
+  if (busy || !ready) return;
+  const dataTypes = getSelectedIds();
+  if (!dataTypes.length) {
+    setStatus('Select at least one data type to continue.');
+    return;
+  }
+
+  busy = true;
+  updateControls();
+  setStatus('Checking the target site…', 'progress');
 
   try {
+    let currentOrigin;
+    try {
+      currentOrigin = getOriginFromTab(await chrome.tabs.get(targetTab.id));
+    } catch (err) {
+      console.error('Could not verify target tab:', err);
+      ready = false;
+      setStatus('The tab is no longer available or is still loading. Wait, then reopen the extension.', 'error');
+      return;
+    }
+    if (currentOrigin !== targetOrigin) {
+      ready = false;
+      setStatus('The site changed. Reopen the extension to clear the new site.', 'warning');
+      return;
+    }
+
+    const failed = [];
     for (const [step, id] of dataTypes.entries()) {
-      setStatus(t().removing(labels[id], step + 1, dataTypes.length), 'progress');
+      setStatus(`Removing ${LABELS[id]}… ${step + 1} of ${dataTypes.length}`, 'progress');
       try {
-        await chrome.browsingData.remove({ origins: [origin] }, { [id]: true });
+        await chrome.browsingData.remove({ origins: [targetOrigin] }, { [id]: true });
       } catch (err) {
-        console.error(`Failed to remove ${id} from site:`, err);
-        failed.push(labels[id]);
+        console.error(`Failed to remove ${id}:`, err);
+        failed.push(LABELS[id]);
       }
     }
 
     if (failed.length) {
-      setStatus(t().removeError(failed), 'error');
+      const prefix = failed.length === dataTypes.length ? 'Cleanup failed.' : 'Some data was cleared.';
+      setStatus(`${prefix} Could not remove ${failed.join(', ')}. Try again.`, 'error');
       return;
     }
 
-    setStatus(t().success(origin), 'success');
-
+    setStatus('Selected data cleared. Reloading the tab…', 'success');
     try {
-      if (typeof tabId === 'number') {
-        await chrome.tabs.reload(tabId);
-      } else {
-        await chrome.tabs.reload();
+      const tab = await chrome.tabs.get(targetTab.id);
+      if (tab.pendingUrl || tab.status === 'loading') {
+        ready = false;
+        setStatus('Data cleared. The tab is still loading, so it was not reloaded.', 'warning');
+        return;
       }
+      if (getOriginFromTab(tab) !== targetOrigin) {
+        ready = false;
+        setStatus('Data cleared. The site changed, so the tab was not reloaded.', 'warning');
+        return;
+      }
+      await chrome.tabs.reload(targetTab.id);
+      setStatus('Selected data cleared. The tab was reloaded.', 'success');
     } catch (err) {
-      console.error('Failed to reload tab:', err);
-      setStatus(t().reloadError, 'warning');
+      console.error('Failed to reload target tab:', err);
+      setStatus('Data cleared, but the tab could not be reloaded.', 'warning');
     }
   } finally {
-    els.clearBtn.disabled = false;
+    busy = false;
+    updateControls();
   }
 }
 
-function readOptionsState() {
-  return Object.fromEntries(OPTION_IDS.map((id) => [id, els[id].checked]));
-}
-
-function saveOptions(state) {
-  try {
-    chrome.storage.local.set({ [STORAGE_KEY]: state });
-  } catch (err) {
-    console.error('Failed to save options:', err);
-  }
-}
-
-async function restoreOptions() {
-  let saved;
-  try {
-    saved = await chrome.storage.local.get(STORAGE_KEY);
-  } catch (err) {
-    console.error('Failed to restore options:', err);
-    return;
-  }
-
-  const options = saved && saved[STORAGE_KEY];
-  if (!options || typeof options !== 'object') return;
-
-  for (const id of OPTION_IDS) {
-    if (typeof options[id] === 'boolean') {
-      els[id].checked = options[id];
-    }
-  }
+function selectionChanged() {
+  updateControls();
+  setStatus(getSelectedIds().length ? 'The tab reloads after clearing.' : 'Select at least one data type to continue.');
+  saveOptions();
 }
 
 function cacheElements() {
-  els.title = document.getElementById('title');
-  els.siteInfo = document.getElementById('siteInfo');
-  els.siteIcon = document.getElementById('siteIcon');
-  els.optionsLegend = document.getElementById('optionsLegend');
-  els.labelCookies = document.getElementById('labelCookies');
-  els.labelCache = document.getElementById('labelCache');
-  els.labelCacheStorage = document.getElementById('labelCacheStorage');
-  els.labelLocalStorage = document.getElementById('labelLocalStorage');
-  els.labelServiceWorkers = document.getElementById('labelServiceWorkers');
-  els.labelIndexedDB = document.getElementById('labelIndexedDB');
-  els.cookieNote = document.getElementById('cookieNote');
-  els.clearBtn = document.getElementById('clearBtn');
-  els.selectAllBtn = document.getElementById('selectAllBtn');
-  els.selectNoneBtn = document.getElementById('selectNoneBtn');
-  els.status = document.getElementById('status');
-  for (const id of OPTION_IDS) {
+  for (const id of [
+    'popup', 'siteInfo', 'siteOrigin', 'options', 'selectionCount', 'cookieNote',
+    'storageNote', 'clearBtn', 'clearLabel', 'selectAllBtn', 'selectNoneBtn',
+    'status', 'preferenceStatus', ...OPTION_IDS,
+  ]) {
     els[id] = document.getElementById(id);
   }
 }
 
-function wireEvents(origin, tab) {
-  els.clearBtn.addEventListener('click', async () => {
-    const dataTypes = getSelectedIds();
-
-    if (!dataTypes.length) {
-      setStatus(t().selectOne, 'warning');
-      return;
-    }
-
-    saveOptions(readOptionsState());
-    await clear(dataTypes, origin, tab.id);
-  });
-
+function wireEvents() {
+  els.clearBtn.addEventListener('click', clearSelectedData);
   els.selectAllBtn.addEventListener('click', () => {
+    if (busy || !ready) return;
     for (const id of OPTION_IDS) els[id].checked = true;
-    saveOptions(readOptionsState());
+    selectionChanged();
   });
-
   els.selectNoneBtn.addEventListener('click', () => {
+    if (busy || !ready) return;
     for (const id of OPTION_IDS) els[id].checked = false;
-    saveOptions(readOptionsState());
+    selectionChanged();
   });
-
-  for (const id of OPTION_IDS) {
-    els[id].addEventListener('change', () => saveOptions(readOptionsState()));
-  }
+  for (const id of OPTION_IDS) els[id].addEventListener('change', selectionChanged);
 }
 
 async function initializePopup() {
   cacheElements();
-  applyLanguage();
+  updateControls();
+  wireEvents();
   await restoreOptions();
 
-  let tab;
   try {
-    tab = await getActiveTab();
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const origin = getOriginFromTab(tab);
+    if (!Number.isInteger(tab.id) || tab.id < 0) throw new Error('Could not identify the active tab. Reopen the extension.');
+    targetTab = tab;
+    targetOrigin = origin;
+    els.siteInfo.textContent = new URL(origin).host;
+    els.siteInfo.title = new URL(origin).host;
+    els.siteOrigin.textContent = origin;
+    els.siteOrigin.title = origin;
+    ready = true;
+    if (!getSelectedIds().length) setStatus('Select at least one data type to continue.');
   } catch (err) {
-    console.error('Failed to query active tab:', err);
-    els.siteInfo.textContent = t().identifyError;
-    return;
+    console.error('Failed to identify target site:', err);
+    els.siteInfo.textContent = 'No website selected';
+    els.siteOrigin.textContent = 'Open the extension on a website';
+    setStatus(err.message || 'Could not identify the site. Reopen the extension.', 'error');
   }
 
-  let origin;
-  try {
-    origin = getOriginFromTab(tab);
-  } catch (err) {
-    console.error('Invalid URL in active tab:', err);
-    els.siteInfo.textContent = originErrorMessage(err);
-    return;
-  }
-
-  els.siteInfo.textContent = origin;
-  if (els.siteIcon && tab.favIconUrl) {
-    els.siteIcon.src = tab.favIconUrl;
-    els.siteIcon.hidden = false;
-  }
-  els.clearBtn.disabled = false;
-  wireEvents(origin, tab);
+  loading = false;
+  updateControls();
 }
 
 document.addEventListener('DOMContentLoaded', initializePopup);

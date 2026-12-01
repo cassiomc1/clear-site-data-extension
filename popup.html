@@ -8,35 +8,86 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <main class="container">
-    <div class="header">
-      <h1 id="title">Clear Site Data</h1>
-    </div>
-    <div class="site-row">
-      <img id="siteIcon" class="site-icon" alt="" width="16" height="16" hidden>
-      <p class="site-info" id="siteInfo" aria-live="polite">Loading...</p>
+  <main class="container" id="popup" data-busy="true">
+    <header class="header">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>
+      </div>
+      <div>
+        <h1>Clear Site Data</h1>
+        <p class="subtitle">A fresh start for the current site.</p>
+      </div>
+    </header>
+
+    <section class="site-card" aria-label="Target site">
+      <svg class="site-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18Z"/></svg>
+      <div class="site-details">
+        <p class="eyebrow">CURRENT SITE</p>
+        <p class="site-info" id="siteInfo">Finding your site…</p>
+        <p class="site-origin" id="siteOrigin">Checking the active tab</p>
+      </div>
+    </section>
+
+    <div class="options-toolbar">
+      <h2 id="optionsLegend">What to clear <span id="selectionCount" class="selection-count">6 of 6</span></h2>
+      <div class="options-actions">
+        <button type="button" id="selectAllBtn" class="link-btn" disabled>All</button>
+        <span class="actions-separator" aria-hidden="true">/</span>
+        <button type="button" id="selectNoneBtn" class="link-btn" disabled>None</button>
+      </div>
     </div>
 
-    <fieldset class="options">
-      <legend id="optionsLegend">Data that will be removed</legend>
-      <label><input type="checkbox" id="cookies" checked> <span id="labelCookies">Cookies</span></label>
-      <label><input type="checkbox" id="cache" checked> <span id="labelCache">Browser cache</span></label>
-      <label><input type="checkbox" id="cacheStorage" checked> <span id="labelCacheStorage">Cache Storage</span></label>
-      <label><input type="checkbox" id="localStorage" checked> <span id="labelLocalStorage">Local Storage</span></label>
-      <label><input type="checkbox" id="serviceWorkers" checked> <span id="labelServiceWorkers">Service Workers</span></label>
-      <label><input type="checkbox" id="indexedDB" checked> <span id="labelIndexedDB">IndexedDB</span></label>
+    <fieldset class="options" id="options" aria-labelledby="optionsLegend" disabled>
+      <label class="option">
+        <input type="checkbox" id="cookies" aria-describedby="cookiesDescription cookieNote" checked>
+        <span class="option-name">Cookies</span>
+        <span class="option-description" id="cookiesDescription">Sign-ins &amp; preferences</span>
+      </label>
+      <label class="option">
+        <input type="checkbox" id="cache" aria-describedby="cacheDescription" checked>
+        <span class="option-name">Browser cache</span>
+        <span class="option-description" id="cacheDescription">Images &amp; page resources</span>
+      </label>
+      <label class="option">
+        <input type="checkbox" id="cacheStorage" aria-describedby="cacheStorageDescription" checked>
+        <span class="option-name">Cache Storage</span>
+        <span class="option-description" id="cacheStorageDescription">Offline resources</span>
+      </label>
+      <label class="option">
+        <input type="checkbox" id="localStorage" aria-describedby="localStorageDescription" checked>
+        <span class="option-name">Local Storage</span>
+        <span class="option-description" id="localStorageDescription">Saved site settings</span>
+      </label>
+      <label class="option">
+        <input type="checkbox" id="serviceWorkers" aria-describedby="serviceWorkersDescription" checked>
+        <span class="option-name">Service Workers</span>
+        <span class="option-description" id="serviceWorkersDescription">Background processes</span>
+      </label>
+      <label class="option">
+        <input type="checkbox" id="indexedDB" aria-describedby="indexedDBDescription" checked>
+        <span class="option-name">IndexedDB</span>
+        <span class="option-description" id="indexedDBDescription">Local databases</span>
+      </label>
     </fieldset>
 
-    <div class="options-actions">
-      <button type="button" id="selectAllBtn" class="link-btn">Select all</button>
-      <span class="actions-separator" aria-hidden="true">·</span>
-      <button type="button" id="selectNoneBtn" class="link-btn">Clear selection</button>
-    </div>
+    <p class="scope-note" id="cookieNote">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+      <span>Cookies can sign you out and affect related subdomains.</span>
+    </p>
+    <p class="scope-note" id="storageNote" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+      <span>Only this origin is affected. Removed data cannot be recovered.</span>
+    </p>
 
-    <p class="cookie-note" id="cookieNote">Shared cookies may also be removed from related subdomains.</p>
-
-    <button type="button" id="clearBtn" class="clear-btn" disabled>Clear this site's data</button>
-    <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <footer class="footer">
+      <button type="button" id="clearBtn" class="clear-btn" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>
+        <span id="clearLabel">Clear selected data</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+      <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true">The tab reloads after clearing.</p>
+      <p id="preferenceStatus" class="preference-status" role="status" aria-live="polite"></p>
+    </footer>
   </main>
   <script src="popup.js"></script>
 </body>

@@ -8,6 +8,7 @@ const vm = require('node:vm');
 
 const script = readFileSync(path.join(__dirname, 'popup.js'), 'utf8');
 const html = readFileSync(path.join(__dirname, 'popup.html'), 'utf8');
+const css = readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
 const optionIds = ['cookies', 'cache', 'cacheStorage', 'localStorage', 'serviceWorkers', 'indexedDB'];
 const origin = 'https://app.example.test:8443';
 
@@ -73,6 +74,12 @@ function deferred() {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test('popup has a readable minimum width instead of collapsing in narrow viewports', () => {
+  const bodyRule = css.match(/body\s*\{([^}]+)\}/)[1];
+  assert.match(bodyRule, /min-width:\s*320px\s*;/);
+  assert.match(bodyRule, /width:\s*390px\s*;/);
+});
 
 test('detects exact origin without displaying paths or query parameters', async () => {
   const popup = createPopup();

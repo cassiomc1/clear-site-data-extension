@@ -22,6 +22,7 @@
 
 body {
   width: 390px;
+  min-width: 320px;
   max-width: 100vw;
   margin: 0;
   background: var(--bg);
@@ -66,6 +67,7 @@ svg {
   place-items: center;
   width: 40px;
   height: 40px;
+  flex-shrink: 0;
   border: 1px solid var(--selected-border);
   border-radius: 12px;
   background: var(--selected);
